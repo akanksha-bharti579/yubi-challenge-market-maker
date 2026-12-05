@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==75.8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yubimm"
+version = "1.0.0"
+description = "Adversarially robust market-making agent with matching engine, simulator and invariant test-suite"
+requires-python = ">=3.12,<3.14"  # tested: 3.12.10 and 3.13.15 (bit-identical results)
+dependencies = []  # runtime is pure standard library by design
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "hypothesis==6.170.28"]
+
+[project.scripts]
+yubimm = "yubimm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+yubimm = ["dashboard.html", "arena.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market-making arena</title>
+<style>
+.t {
+  color-scheme: light;
+  --page: #dfe6ed; --pane: #f7f9fb; --line: #cfd8e1; --sunk: #e9eef3;
+  --ink: #17212b; --muted: #5b6b7a; --faint: #8a98a6; --depth: #c3ced8; --cross: #17212b;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --good: #0a8f20; --bad: #c8322f; --warn: #b87800;
+  --hi: rgba(37,125,224,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .t {
+    color-scheme: dark;
+    --page: #121a23; --pane: #1f2a36; --line: #2e3c4b; --sunk: #182230;
+    --ink: #e4ebf2; --muted: #93a3b3; --faint: #687a8c; --depth: #3a4b5d; --cross: #e4ebf2;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --good: #3cc35a; --bad: #f0605d; --warn: #e3a72f;
+    --hi: rgba(51,140,237,.14);
+  }
+}
+:root[data-theme="dark"] .t {
+  color-scheme: dark;
+  --page: #121a23; --pane: #1f2a36; --line: #2e3c4b; --sunk: #182230;
+  --ink: #e4ebf2; --muted: #93a3b3; --faint: #687a8c; --depth: #3a4b5d; --cross: #e4ebf2;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+  --good: #3cc35a; --bad: #f0605d; --warn: #e3a72f;
+  --hi: rgba(51,140,237,.14);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.t {
+  min-height: 100vh; background: var(--page); color: var(--ink);
+  font-family: Bahnschrift, "DIN Alternate", "D-DIN", "Roboto Condensed", "Arial Narrow", sans-serif;
+  font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums;
+  padding: 18px 20px 28px;
+}
+.wrap { max-width: 1440px; margin: 0 auto; }
+
+/* title bar */
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0; font-stretch: 87.5%; }
+.src { color: var(--muted); margin-top: 2px; }
+.status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 4px;
+  background: var(--pane); border: 1px solid var(--line); white-space: nowrap; }
+.led { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.led.live { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--pane); }
+.seg button { border: 0; background: transparent; color: var(--muted); font: inherit; padding: 5px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--sunk); color: var(--ink); font-weight: 600; }
+button:focus-visible, svg:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+
+/* terminal grid: panes meet on hairlines */
+.grid { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.pane { background: var(--pane); padding: 12px 14px; min-width: 0; position: relative; }
+.pane > h2 { font-size: 15px; font-weight: 600; margin: 0; font-stretch: 87.5%; }
+.pane > .note { color: var(--muted); margin: 1px 0 10px; }
+.strip { grid-column: 1 / -1; display: flex; flex-wrap: wrap; padding: 0; }
+.strip > div { padding: 10px 16px; border-right: 1px solid var(--line); min-width: 110px; }
+.strip > div:last-child { border-right: 0; }
+.strip .k { color: var(--muted); font-size: 12px; }
+.strip .v { font-size: 18px; font-weight: 600; white-space: nowrap; }
+.strip .v small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.strip .big .v { font-size: 26px; line-height: 1.1; font-stretch: 87.5%; }
+.tower { grid-column: span 8; overflow-x: auto; }
+.book { grid-column: span 4; grid-row: span 2; }
+.race { grid-column: span 8; }
+.price { grid-column: span 4; }
+.control { grid-column: span 4; }
+.tape { grid-column: span 4; }
+@media (max-width: 1100px) {
+  .tower, .race, .book, .price, .control, .tape { grid-column: 1 / -1; grid-row: auto; }
+}
+
+/* timing tower */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--muted); font-weight: 400; font-size: 12px; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 0 8px; height: 40px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; }
+.tower td { height: 46px; padding: 0 6px; }
+.tower th { padding-left: 6px; padding-right: 6px; }
+.tower tr.lead td { background: var(--hi); }
+.tower tr.flash td { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--s1) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tower tr.flash td { animation: none; } }
+.p { font-size: 22px; font-weight: 600; width: 34px; text-align: right; padding-right: 0; font-stretch: 87.5%; }
+.mv { width: 30px; font-size: 11px; color: var(--muted); padding-left: 4px; }
+.mv.up { color: var(--good); } .mv.dn { color: var(--bad); }
+.who { display: flex; align-items: center; gap: 10px; }
+.who i { width: 4px; height: 28px; border-radius: 2px; flex: none; }
+.who b { font-size: 15px; font-weight: 600; }
+.who em { font-style: normal; font-size: 11px; font-weight: 400; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; margin-left: 6px; }
+.who .sub, .tower .sub { color: var(--muted); font-size: 11px; }
+.pnl { font-size: 17px; font-weight: 600; }
+.gap { color: var(--muted); }
+.meter { position: relative; width: 60px; height: 6px; background: var(--sunk); border-radius: 3px; display: inline-block; vertical-align: middle; margin-right: 8px; }
+.meter::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--faint); }
+.meter b { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.state { display: inline-flex; align-items: center; gap: 6px; }
+.dim { color: var(--muted); }
+svg { display: block; overflow: visible; }
+svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg .lbl { fill: var(--ink); font-size: 12px; }
+
+/* ladder */
+.ladder td { height: 22px; padding: 0 6px; border-bottom: 0; }
+.ladder .px { width: 92px; text-align: right; font-weight: 600; }
+.ladder .ask .px { color: var(--bad); } .ladder .bid .px { color: var(--good); }
+.ladder .q { width: 64px; text-align: right; color: var(--muted); }
+.ladder .bar { display: flex; height: 14px; }
+.ladder .bar span { height: 100%; }
+.ladder .bar span + span { margin-left: 1px; }
+.ladder .mid td { height: 32px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--sunk); }
+.ladder .who-at { color: var(--muted); font-size: 11px; width: 1%; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; margin-top: 10px; }
+.keys span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+
+/* logs */
+.log { max-height: 270px; overflow: auto; }
+.log td { height: 30px; vertical-align: middle; }
+.ev-k { color: var(--muted); font-size: 12px; width: 1%; }
+.ev-t { white-space: normal; padding-top: 6px; padding-bottom: 6px; line-height: 1.3; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: 1px; }
+.tag { color: var(--muted); font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 6px; }
+.empty { color: var(--muted); padding: 18px 0; }
+
+/* chart tooltip */
+.tip { position: absolute; pointer-events: none; background: var(--pane); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 4px; padding: 7px 9px; min-width: 170px; display: none; z-index: 3; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.tip .h { color: var(--muted); margin-bottom: 3px; }
+.tip .r { display: flex; justify-content: space-between; gap: 12px; }
+.tip .r span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.tip .r b { font-weight: 600; }
+
+.intro { font-size: 15px; line-height: 1.5; max-width: 82ch; margin: 0 0 14px; }
+footer { color: var(--muted); margin-top: 14px; line-height: 1.5; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 40px; }
+footer h3 { color: var(--ink); font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+footer p { margin: 0; max-width: 70ch; }
+footer dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
+footer dt { color: var(--ink); font-weight: 600; }
+footer dd { margin: 0; }
+@media (max-width: 900px) { footer { grid-template-columns: 1fr; } }
+th[title] { cursor: help; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+<div class="t"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1 id="title">Market-making arena</h1>
+      <div class="src" id="src">Waiting for the first step</div>
+    </div>
+    <div class="status">
+      <div class="seg" role="group" aria-label="Chart window">
+        <button data-w="120" aria-pressed="false">Last 120 steps</button>
+        <button data-w="600" aria-pressed="true">Last 600</button>
+        <button data-w="0" aria-pressed="false">Whole match</button>
+      </div>
+      <div class="pill" id="conn" role="status"><span class="led"></span><span>Connecting</span></div>
+    </div>
+  </div>
+
+  <p class="intro" id="intro"></p>
+
+  <div class="grid">
+    <section class="pane strip" id="strip" aria-label="Market summary"></section>
+
+    <section class="pane tower">
+      <h2>Scoreboard</h2>
+      <div class="note">Ranked by money made. Every bot plays by the same rules: same trade size, same limit on how much it may hold, same loss limit. Point at a column name to see what it means.</div>
+      <table>
+        <thead><tr>
+          <th class="num" title="Place in the race. The arrow shows places gained or lost in the last minute.">#</th><th></th><th>Bot</th>
+          <th class="num" id="h-pnl" title="Money made (+) or lost (−) so far">Profit</th>
+          <th class="num" title="How far behind the bot in first place">Behind</th>
+          <th title="How much the bot owns right now (+) or has sold that it does not own (−). The further from the middle line, the more risk: a price move hurts it more.">Holding</th>
+          <th class="num" title="How many times it traded">Trades</th>
+          <th title="Trading normally, or stopped by its safety limit">Status</th>
+        </tr></thead>
+        <tbody id="tower"><tr><td colspan="8" class="empty">No steps yet. The first standings appear after one second.</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="pane book">
+      <h2>Order book: who wants to buy and sell</h2>
+      <div class="note" id="book-note">Top 8 levels each side of the shared book.</div>
+      <table class="ladder"><tbody id="ladder"><tr><td class="empty">Book is empty</td></tr></tbody></table>
+      <div class="keys" id="book-keys"></div>
+    </section>
+
+    <section class="pane race" id="c-pnl">
+      <h2>Profit race</h2>
+      <div class="note" id="race-note">Profit and loss of each bot, step by step.</div>
+      <svg id="s-pnl" height="300" width="100%" tabindex="0" aria-label="Profit of every bot over time. Use the arrow keys to read values."></svg>
+      <div class="tip"></div>
+    </section>
+
+    <section class="pane price" id="c-mid">
+      <h2>Market price</h2>
+      <div class="note" id="price-note">Mid price.</div>
+      <svg id="s-mid" height="200" width="100%" tabindex="0" aria-label="Mid price over time"></svg>
+      <div class="tip"></div>
+    </section>
+
+    <section class="pane control">
+      <h2>What just happened</h2>
+      <div class="note">Changes of leader, and moments when a bot hits a limit or changes how it trades.</div>
+      <div class="log"><table><tbody id="events"><tr><td class="empty">Nothing to report yet</td></tr></tbody></table></div>
+    </section>
+
+    <section class="pane tape">
+      <h2>Trades</h2>
+      <div class="note">Every trade a bot took part in, newest first.</div>
+      <div class="log"><table>
+        <thead><tr><th id="h-when">Time</th><th>Buyer</th><th>Seller</th><th class="num">Price</th><th class="num">Size</th></tr></thead>
+        <tbody id="tape"><tr><td colspan="5" class="empty">No trades yet</td></tr></tbody>
+      </table></div>
+    </section>
+  </div>
+
+  <footer id="foot"></footer>
+</div></div>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const S = { points: [], fills: [], nf: 0, meta: null, board: [], stats: {}, ladder: { bids: [], asks: [] }, events: [],
+            win: 600, hoverT: null, ok: true, leader: null, flash: null };
+const root = document.querySelector(".t");
+const css = (v) => getComputedStyle(root).getPropertyValue(v).trim();
+const col = (name) => `--s${(S.meta.bots.indexOf(name) % 5) + 1}`;
+const real = () => !!S.meta && S.meta.mode === "real";
+
+const num = (v, d) => v == null ? "-" : v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const sgn = (v) => v > 0 ? "+" : v < 0 ? "−" : "";
+const money = (v) => v == null ? "-" : real() ? `${sgn(v)}$${num(Math.abs(v), 2)}` : `${sgn(v)}${num(Math.abs(v), 0)}`;
+const plain = (v) => v == null ? "-" : real() ? `$${num(v, 2)}` : num(v, 0);
+const px = (v) => num(v, real() ? 2 : 0);
+const qty = (v) => num(v, real() ? 3 : 0);
+const clock = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour12: false });
+const when = (p) => real() ? clock(p.t) : `step ${p.step}`;
+const nice = (n) => n === S.meta.ours ? `${n} (ours)` : n;
+const NAMES = { adaptive: "learns from every trade and adapts", avellaneda: "textbook formula, never adapts",
+                naive: "always 2 steps from the price", naive_tight: "always 1 step from the price",
+                penny: "always beats the best price by 1 step" };
+
+function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function ticks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function rankAt(p) {   // bot names ordered by PnL at one point
+  return S.meta.bots.map((n, i) => [n, p.pnl[i]]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+}
+
+/* ---------- line chart with shared crosshair ---------- */
+const charts = {};
+function drawChart(id, pts, cfg) {
+  const svg = document.getElementById(id);
+  charts[id] = { pts, cfg };
+  const W = Math.max(300, svg.clientWidth || 600), H = +svg.getAttribute("height");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  if (pts.length < 2) { el("text", { x: 0, y: 20 }, svg, "The chart starts after two steps."); return; }
+  const m = { l: 70, r: cfg.labels ? 160 : 12, t: 8, b: 22 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const x0 = pts[0].step, x1 = Math.max(pts[pts.length - 1].step, x0 + 1);
+  const vals = [];
+  for (const p of pts) for (const s of cfg.series) { const v = s.get(p); if (v != null) vals.push(v); }
+  if (cfg.zero) vals.push(0);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const X = (s) => m.l + (s - x0) / (x1 - x0) * pw, Y = (v) => m.t + (hi - v) / (hi - lo) * ph;
+  charts[id].g = { m, pw, ph, X, Y, W };
+  for (const v of ticks(lo, hi, 4)) {
+    el("line", { x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), stroke: css("--line") }, svg);
+    el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end" }, svg, cfg.fmt(v));
+  }
+  if (cfg.zero && lo < 0 && hi > 0) el("line", { x1: m.l, x2: m.l + pw, y1: Y(0), y2: Y(0), stroke: css("--faint") }, svg);
+  for (let i = 0; i <= 4; i++) {
+    const p = nearest(pts, x0 + (x1 - x0) * i / 4);
+    el("text", { x: X(p.step), y: H - 4, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, svg, when(p));
+  }
+  const labels = [];
+  for (const s of cfg.series) {
+    let d = "", on = false;
+    for (const p of pts) {
+      const v = s.get(p);
+      if (v == null) { on = false; continue; }
+      d += `${on ? "L" : "M"}${X(p.step).toFixed(1)},${Y(v).toFixed(1)}`; on = true;
+    }
+    if (d) el("path", { d, fill: "none", stroke: css(s.color), "stroke-width": s.width || 2, "stroke-linejoin": "round" }, svg);
+    if (cfg.labels) { const v = s.get(pts[pts.length - 1]); if (v != null) labels.push({ y: Y(v), text: `${s.name}  ${cfg.fmt(v)}`, c: css(s.color) }); }
+  }
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 15) labels[i].y = labels[i - 1].y + 15;
+  for (const l of labels) {
+    el("rect", { x: m.l + pw + 8, y: l.y - 4, width: 8, height: 8, rx: 2, fill: l.c }, svg);
+    el("text", { x: m.l + pw + 22, y: l.y + 4, class: "lbl" }, svg, l.text);
+  }
+  charts[id].cross = el("g", {}, svg);
+  const hit = el("rect", { x: m.l, y: m.t, width: pw, height: ph, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * W / r.width;
+    hover(x0 + (x - m.l) / pw * (x1 - x0), id, ev);
+  });
+  hit.addEventListener("pointerleave", () => hover(null));
+  cross(id);
+}
+function nearest(pts, s) {
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const md = (lo + hi) >> 1; if (pts[md].step < s) lo = md; else hi = md; }
+  return Math.abs(pts[lo].step - s) <= Math.abs(pts[hi].step - s) ? pts[lo] : pts[hi];
+}
+function hover(s, src, ev) { S.hoverT = s; for (const id in charts) cross(id, id === src ? ev : null); }
+function cross(id, ev) {
+  const c = charts[id], tip = document.getElementById(id).parentElement.querySelector(".tip");
+  if (!c || !c.cross) return;
+  c.cross.replaceChildren();
+  if (S.hoverT == null) { tip.style.display = "none"; return; }
+  const g = c.g, p = nearest(c.pts, S.hoverT), x = g.X(p.step);
+  el("line", { x1: x, x2: x, y1: g.m.t, y2: g.m.t + g.ph, stroke: css("--cross"), "stroke-opacity": 0.5 }, c.cross);
+  for (const s of c.cfg.series) { const v = s.get(p); if (v != null) el("circle", { cx: x, cy: g.Y(v), r: 4, fill: css(s.color), stroke: css("--pane"), "stroke-width": 2 }, c.cross); }
+  if (!ev) { tip.style.display = "none"; return; }
+  tip.replaceChildren(h("div", "h", real() ? `${clock(p.t)}, step ${p.step}` : `Step ${p.step}`));
+  const rows = c.cfg.series.map((s) => ({ s, v: s.get(p) })).sort((a, b) => (b.v ?? -1e18) - (a.v ?? -1e18));
+  for (const { s, v } of rows) {
+    const r = h("div", "r"), n = h("span"), k = h("i", "dot"); k.style.background = css(s.color); k.style.margin = 0;
+    n.append(k, document.createTextNode(s.name)); r.append(n, h("b", null, c.cfg.fmt(v))); tip.appendChild(r);
+  }
+  const box = tip.parentElement.getBoundingClientRect();
+  let left = ev.clientX - box.left + 14; if (left + 200 > box.width) left = ev.clientX - box.left - 210;
+  tip.style.left = left + "px"; tip.style.top = (ev.clientY - box.top + 12) + "px"; tip.style.display = "block";
+}
+for (const id of ["s-pnl", "s-mid"]) {
+  const svg = document.getElementById(id);
+  svg.addEventListener("keydown", (e) => {
+    const c = charts[id]; if (!c || !c.g || !c.pts.length) return;
+    let i = S.hoverT == null ? c.pts.length - 1 : c.pts.indexOf(nearest(c.pts, S.hoverT));
+    if (e.key === "ArrowLeft") i = Math.max(0, i - 1); else if (e.key === "ArrowRight") i = Math.min(c.pts.length - 1, i + 1);
+    else if (e.key === "Escape") return hover(null); else return;
+    e.preventDefault();
+    const r = svg.getBoundingClientRect();
+    hover(c.pts[i].step, id, { clientX: r.left + c.g.X(c.pts[i].step) * r.width / c.g.W, clientY: r.top + 30 });
+  });
+  svg.addEventListener("blur", () => hover(null));
+}
+
+/* ---------- panels ---------- */
+function strip(all) {
+  const st = S.stats, last = all[all.length - 1], box = document.getElementById("strip");
+  const cell = (k, v, small, cls) => { const d = h("div", cls); d.append(h("div", "k", k)); const vv = h("div", "v", v); if (small) vv.append(h("small", null, small)); d.append(vv); return d; };
+  const items = [];
+  const ch = st.mid != null && st.start_mid ? st.mid - st.start_mid : null;
+  const pct = ch != null ? `${sgn(ch)}${num(Math.abs(ch), real() ? 2 : 0)} (${sgn(ch)}${num(Math.abs(ch / st.start_mid * 100), 2)}%) since start` : null;
+  items.push(cell(real() ? `${S.meta.symbol || "Market"} price` : "Market price", px(st.mid), pct, "big"));
+  items.push(cell("Trades by bots", num(st.bot_fills, 0), `of ${num(st.trades, 0)} in total`));
+  items.push(cell("Changes of leader", num(st.lead_changes, 0)));
+  if (last) {
+    const secs = Math.max(0, Math.round(last.t - S.meta.started)), mm = Math.floor(secs / 60), ss = String(secs % 60).padStart(2, "0");
+    items.push(real() ? cell("Running for", `${mm}:${ss}`, `${num(last.step, 0)} steps`)
+                      : cell("Step", num(last.step, 0), S.meta.steps ? `of ${num(S.meta.steps, 0)}` : null));
+  }
+  box.replaceChildren(...items);
+}
+
+function tower(all) {
+  const tb = document.getElementById("tower");
+  if (!S.board.length) return;
+  const meta = S.meta, lead = S.board[0];
+  const back = all.length > 60 ? rankAt(all[all.length - 61]) : null;
+  tb.replaceChildren();
+  for (const r of S.board) {
+    const tr = h("tr");
+    if (r.rank === 1) tr.className = "lead";
+    if (S.flash === r.bot) tr.classList.add("flash");
+    const td = (x, cls) => { const c = h("td", cls); if (x instanceof Node) c.append(x); else c.textContent = x; tr.append(c); return c; };
+    td(String(r.rank), "p");
+    const mv = back ? back.indexOf(r.bot) + 1 - r.rank : 0;
+    const m = td(mv > 0 ? `▲${mv}` : mv < 0 ? `▼${-mv}` : "", "mv" + (mv > 0 ? " up" : mv < 0 ? " dn" : ""));
+    if (mv) m.title = `${mv > 0 ? "Gained" : "Lost"} ${Math.abs(mv)} place${Math.abs(mv) > 1 ? "s" : ""} in the last 60 steps`;
+    const who = h("div", "who"), bar = h("i"); bar.style.background = css(col(r.bot));
+    const txt = h("div"), nm = h("b", null, r.bot); if (r.bot === meta.ours) nm.append(h("em", null, "ours"));
+    txt.append(nm, h("div", "sub", NAMES[r.bot] || "")); who.append(bar, txt); td(who);
+    td(money(r.pnl), "num pnl");
+    td(r.rank === 1 ? "leader" : money(r.pnl - lead.pnl), "num gap");
+    const lim = meta.max_position || 1, f = Math.min(1, Math.abs(r.pos) / lim);
+    const inv = h("span"), mt = h("span", "meter"), b = h("b");
+    b.style.background = css(col(r.bot)); b.style.width = (f * 50) + "%"; b.style[r.pos >= 0 ? "left" : "right"] = "50%";
+    mt.append(b); inv.append(mt, document.createTextNode(`${r.pos > 0 ? "+" : r.pos < 0 ? "−" : ""}${qty(Math.abs(r.pos))}`));
+    inv.title = `${Math.round(f * 100)}% of the position limit`; td(inv);
+    td(num(r.fills, 0), "num");
+    const s = h("span", "state"), ic = h("span", null, r.reduce_only ? "■" : "●");
+    ic.style.color = css(r.reduce_only ? "--bad" : "--good");
+    s.append(ic, document.createTextNode(r.reduce_only ? "safety stop" : r.kills ? `trading (stopped ${r.kills} time${r.kills > 1 ? "s" : ""})` : "trading"));
+    td(s);
+    tb.append(tr);
+  }
+}
+
+function ladder() {
+  const L = S.ladder, tb = document.getElementById("ladder");
+  if (!L.asks.length && !L.bids.length) return;
+  const max = Math.max(...L.asks.map((r) => r.qty), ...L.bids.map((r) => r.qty), 1e-12);
+  const row = (r, side) => {
+    const tr = h("tr", side), bar = h("div", "bar");
+    for (const n of S.meta.bots) if (r.bots[n]) { const sp = h("span"); sp.style.width = (r.bots[n] / max * 100) + "%"; sp.style.background = css(col(n)); bar.append(sp); }
+    if (r.other > 0) { const sp = h("span"); sp.style.width = (r.other / max * 100) + "%"; sp.style.background = css("--depth"); bar.append(sp); }
+    const names = S.meta.bots.filter((n) => r.bots[n]);
+    const cell = h("td"); cell.append(bar);
+    tr.append(h("td", "px", px(r.px)), cell, h("td", "q", qty(r.qty)), h("td", "who-at", names.join(", ")));
+    tr.title = names.map((n) => `${n} ${qty(r.bots[n])}`).concat(r.other > 0 ? [`${real() ? "real market" : "other traders"} ${qty(r.other)}`] : []).join(", ");
+    return tr;
+  };
+  const rows = [...L.asks].reverse().map((r) => row(r, "ask"));
+  const mid = h("tr", "mid"), st = S.stats, c = h("td");
+  c.colSpan = 4;
+  c.textContent = st.spread != null ? `Market price ${px(st.mid)}. Gap between best buy and sell: ${px(st.spread)}` : "Nobody is offering on one side right now";
+  mid.append(c); rows.push(mid);
+  for (const r of L.bids) rows.push(row(r, "bid"));
+  tb.replaceChildren(...rows);
+}
+
+function events() {
+  const tb = document.getElementById("events");
+  if (!S.events.length) return;
+  const KIND = { lead: "New leader", risk: "Limit", posture: "Tactic", market: "Price jump" };
+  tb.replaceChildren(...[...S.events].reverse().slice(0, 30).map((e) => {
+    const tr = h("tr"), x = h("td", "ev-t");
+    if (e.bot && S.meta.bots.includes(e.bot)) { const d = h("i", "dot"); d.style.background = css(col(e.bot)); x.append(d); }
+    x.append(document.createTextNode(e.text));
+    tr.append(h("td", "ev-k", real() ? clock(e.t) : `step ${e.step}`), h("td", "ev-k", KIND[e.kind] || e.kind), x);
+    return tr;
+  }));
+}
+
+function tape() {
+  const tb = document.getElementById("tape"), recent = S.fills.slice(-40).reverse();
+  if (!recent.length) return;
+  const party = (n) => {
+    const c = h("td");
+    if (S.meta.bots.includes(n)) { const d = h("i", "dot"); d.style.background = css(col(n)); c.append(d, document.createTextNode(n)); }
+    else { c.textContent = n; c.className = "dim"; }
+    return c;
+  };
+  tb.replaceChildren(...recent.map((f) => {
+    const tr = h("tr"), pc = h("td", "num", px(f.px));
+    if (f.bot_vs_bot) pc.prepend(h("span", "tag", "two bots"));
+    tr.append(h("td", "dim", when(f)), party(f.buyer), party(f.seller), pc, h("td", "num", qty(f.qty)));
+    return tr;
+  }));
+}
+
+let footDone = false;
+function FOOT(meta) {
+  if (footDone) return;
+  footDone = true;
+  const how = h("div"); how.append(h("h3", null, "How the arena works"), h("p", null, real()
+    ? "Every second we copy the real exchange's list of buy and sell offers into one shared market, at a small fraction of the real size. Then each bot posts its own offers, in a random order. Every trade that really happens on the exchange is replayed here and goes to whoever offers the best price, a bot or the copied real offers. A bot that is first in line at a price keeps its place."
+    : "All the bots trade in one simulated market alongside computer traders: some trade at random, some know where the price is heading, and depending on the scenario there is a fast sniper, trend followers or a trader who places fake orders. No bot can see the true price; profit is measured against it."));
+  const words = h("div"), dl = h("dl");
+  const W = [
+    ["Market maker", "A trader who always offers both to buy and to sell, and earns the small gap between the two prices."],
+    ["Buy / sell offer", "A price at which a bot is ready to buy or sell. Traders call these the bid and the ask."],
+    ["Holding", "What a bot owns right now. Holding a lot is risky, because a price move then hurts more."],
+    ["Bad trade", "Trading with someone who knows the price is about to move. Experts call this adverse selection or toxic flow."],
+    ["Safety stop", "Once a bot has lost its limit, it only makes trades that reduce its risk."],
+  ];
+  if (!real()) W.push(["Point", "The smallest price step in the simulated market."]);
+  for (const [a, b] of W) dl.append(h("dt", null, a), h("dd", null, b));
+  words.append(h("h3", null, "Words on this page"), dl);
+  document.getElementById("foot").replaceChildren(how, words);
+}
+
+function render() {
+  if (!S.meta) return;
+  const meta = S.meta, all = S.points, pts = S.win ? all.slice(-S.win) : all;
+  const conn = document.getElementById("conn"), led = h("span", "led");
+  let status;
+  if (!S.ok) { led.style.background = css("--warn"); status = "Lost connection, showing the last data"; }
+  else if (meta.finished) { led.style.background = css("--faint"); status = `Finished after ${num(all.length, 0)} steps`; }
+  else { led.className = "led live"; status = `Live, step ${num(all.length ? all[all.length - 1].step : 0, 0)}`; }
+  conn.replaceChildren(led, h("span", null, status));
+  for (const p of document.querySelectorAll(".grid .pane")) p.style.opacity = S.ok ? 1 : 0.65;
+
+  const title = document.getElementById("title");
+  if (meta.finished && S.board.length) {
+    const w = S.board[0], s = S.board[1];
+    title.textContent = `${nice(w.bot)} wins` + (s ? ` by ${plain(w.pnl - s.pnl)} over ${s.bot}` : "");
+  } else {
+    title.textContent = meta.bots.length === 2 ? `Final: ${nice(meta.bots[0])} against ${nice(meta.bots[1])}`
+                                               : `${meta.bots.length} market makers, one order book`;
+  }
+  document.getElementById("src").textContent = real()
+    ? `${meta.source}. Paper trading only: no order ever reaches the exchange. Started ${clock(meta.started)}.`
+    : `${meta.source}. Started ${clock(meta.started)}.`;
+  document.getElementById("h-pnl").textContent = real() ? "Profit ($)" : "Profit (points)";
+  document.getElementById("h-when").textContent = real() ? "Time" : "Step";
+  document.getElementById("race-note").textContent = real()
+    ? "Dollars each bot has made or lost, second by second. Above the zero line means making money. Point at the chart to read any moment."
+    : "Points each bot has made or lost. Above the zero line means making money. Point at the chart to read any moment.";
+  document.getElementById("price-note").textContent = real() ? "The real price, live from the exchange." : "The price in the simulated market.";
+  document.getElementById("book-note").textContent = real()
+    ? "Red rows are offers to sell, green rows are offers to buy; the closest ones to the market price are in the middle. Coloured bars are the bots' offers, grey is everyone else on the real exchange."
+    : "Red rows are offers to sell, green rows are offers to buy; the closest ones to the market price are in the middle. Coloured bars are the bots' offers, grey is the other traders in the simulation.";
+  const key = (name, v) => { const s = h("span"), sw = h("i", "sw"); sw.style.background = css(v); s.append(sw, name); return s; };
+  document.getElementById("book-keys").replaceChildren(...meta.bots.map((n) => key(n, col(n))), key(real() ? "real market" : "other traders", "--depth"));
+
+  strip(all);
+  tower(all);
+  ladder();
+  events();
+  tape();
+  drawChart("s-pnl", pts, { series: meta.bots.map((n, i) => ({ name: nice(n), color: col(n), get: (p) => p.pnl[i] })), fmt: money, labels: true, zero: true });
+  drawChart("s-mid", pts, { series: [{ name: "Mid", color: "--ink", width: 1.5, get: (p) => p.mid }], fmt: px });
+
+  document.getElementById("intro").textContent = (real()
+    ? `${meta.bots.length} trading programs (bots) compete to make money trading ${(meta.symbol || "").replace(/USDT?$/, "") || "crypto"} at real, live prices. `
+    : `${meta.bots.length} trading programs (bots) compete to make money in a simulated market full of tricky traders. `)
+    + "Each bot keeps offering to buy a little below the market price and to sell a little above it, and earns the difference when both trades happen. "
+    + "The danger is trading with someone who knows the price is about to move. Our bot is marked \"ours\"."
+    + (real() ? " All money here is pretend: no real order is ever sent." : "");
+  FOOT(meta);
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/state?p=${S.points.length}&f=${S.nf}`, { cache: "no-store" });
+    const j = await r.json();
+    if (j.n_points < S.points.length) { S.points = []; S.fills = []; S.nf = 0; S.leader = null; }
+    S.points.push(...j.points); S.fills.push(...j.fills); S.nf = j.n_fills;
+    if (S.fills.length > 2000) S.fills = S.fills.slice(-500);
+    S.meta = j.meta; S.board = j.board || []; S.stats = j.stats || {}; S.ladder = j.ladder || { bids: [], asks: [] }; S.events = j.events || [];
+    const lead = S.board.length ? S.board[0].bot : null;
+    S.flash = S.leader && lead !== S.leader ? lead : null;
+    S.leader = lead; S.ok = true;
+  } catch (e) { S.ok = false; }
+  render();
+  if (!(S.meta && S.meta.finished && S.ok)) setTimeout(poll, 1000);
+}
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => {
+  for (const o of document.querySelectorAll(".seg button")) o.setAttribute("aria-pressed", o === b ? "true" : "false");
+  S.win = +b.dataset.w; render();
+});
+window.addEventListener("resize", render);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market maker, live paper trading</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #dfe6ed; --pane: #f7f9fb; --line: #cfd8e1; --sunk: #e9eef3;
+  --ink: #17212b; --muted: #5b6b7a; --faint: #8a98a6;
+  --s1: #257de0; --s2: #f47230; --good: #0a8f20; --bad: #c8322f; --warn: #b87800;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #121a23; --pane: #1f2a36; --line: #2e3c4b; --sunk: #182230;
+    --ink: #e4ebf2; --muted: #93a3b3; --faint: #687a8c;
+    --s1: #338ced; --s2: #e76624; --good: #3cc35a; --bad: #f0605d; --warn: #e3a72f;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #121a23; --pane: #1f2a36; --line: #2e3c4b; --sunk: #182230;
+  --ink: #e4ebf2; --muted: #93a3b3; --faint: #687a8c;
+  --s1: #338ced; --s2: #e76624; --good: #3cc35a; --bad: #f0605d; --warn: #e3a72f;
+}
+/* names the chart script reads */
+.viz-root {
+  --surface-1: var(--pane); --text-primary: var(--ink); --text-secondary: var(--muted);
+  --grid: var(--line); --axis: var(--faint); --series-1: var(--s1); --series-2: var(--s2);
+  --critical: var(--bad); --warning: var(--warn); --serious: var(--warn);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--ink);
+  font-family: Bahnschrift, "DIN Alternate", "D-DIN", "Roboto Condensed", "Arial Narrow", sans-serif;
+  font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; padding: 18px 20px 28px;
+}
+.wrap { max-width: 1280px; margin: 0 auto; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0; font-stretch: 87.5%; }
+.sub { color: var(--muted); margin-top: 2px; }
+.status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 4px;
+  background: var(--pane); border: 1px solid var(--line); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--pane); }
+.seg button { border: 0; background: transparent; color: var(--muted); font: inherit; padding: 5px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--sunk); color: var(--ink); font-weight: 600; }
+button:focus-visible, svg:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+
+.grid { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  grid-template-columns: 1fr 1fr; }
+.card { background: var(--pane); padding: 12px 14px 10px; min-width: 0; position: relative; transition: opacity .2s; }
+.full { grid-column: 1 / -1; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+.card h2 { font-size: 15px; font-weight: 600; margin: 0; font-stretch: 87.5%; }
+.card .desc { color: var(--muted); margin: 1px 0 8px; }
+.tiles { grid-column: 1 / -1; display: flex; flex-wrap: wrap; background: var(--pane); }
+.tile { padding: 10px 16px; border-right: 1px solid var(--line); flex: 1 1 160px; }
+.tile:last-child { border-right: 0; }
+.tile .label { color: var(--muted); font-size: 12px; }
+.tile .value { font-size: 24px; font-weight: 600; line-height: 1.2; font-stretch: 87.5%; }
+.tile .value.small { font-size: 15px; line-height: 1.35; padding-top: 2px; }
+.tile .note { color: var(--muted); font-size: 12px; }
+.status-i { display: inline-flex; align-items: center; gap: 6px; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
+.key-dash { width: 16px; height: 0; border-top: 2px dashed; display: inline-block; }
+.key-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+svg { display: block; width: 100%; overflow: visible; }
+svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+svg .lbl { fill: var(--ink); font-size: 12px; }
+.tip { position: absolute; pointer-events: none; background: var(--pane); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 4px; padding: 7px 9px; min-width: 160px; display: none; z-index: 2; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.tip .time { color: var(--muted); margin-bottom: 3px; }
+.tip .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.tip .row span { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.empty { color: var(--muted); padding: 24px 0; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--muted); font-weight: 400; font-size: 12px; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); }
+td { padding: 0 8px; height: 30px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; }
+footer { color: var(--muted); max-width: 78ch; margin-top: 12px; line-height: 1.5; }
+.intro { font-size: 15px; line-height: 1.5; max-width: 82ch; margin: 0 0 14px; }
+</style>
+</head>
+<body>
+<div class="viz-root"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Our trading bot, live, with pretend money</h1>
+      <div class="sub" id="sub">Connecting to the session</div>
+    </div>
+    <div class="status">
+      <div class="seg" role="group" aria-label="Time window">
+        <button data-w="120" aria-pressed="false">Last 2 min</button>
+        <button data-w="600" aria-pressed="true">Last 10 min</button>
+        <button data-w="0" aria-pressed="false">Whole session</button>
+      </div>
+      <div class="badge" id="conn" role="status"><span class="dot" style="background:var(--warn)"></span><span>Connecting</span></div>
+    </div>
+  </div>
+
+  <p class="intro">Our bot trades at real, live prices, but with pretend money: no real order is ever sent.
+  It keeps offering to buy a little below the market price and to sell a little above it, and earns the
+  difference when both trades happen. The risk is trading with someone who knows the price is about to move,
+  so the bot watches every trade and moves its prices away when it is being picked off.</p>
+
+  <div class="grid">
+    <section class="tiles" aria-label="Key figures">
+      <div class="tile"><div class="label">Profit so far</div><div class="value" id="k-pnl">-</div><div class="note" id="k-pnl-n">-</div></div>
+      <div class="tile"><div class="label">Holding</div><div class="value" id="k-pos">-</div><div class="note" id="k-pos-n">-</div></div>
+      <div class="tile"><div class="label">Trades</div><div class="value" id="k-fills">-</div><div class="note" id="k-fills-n">-</div></div>
+      <div class="tile"><div class="label">Safety status</div><div class="value small" id="k-risk">-</div><div class="note" id="k-risk-n">-</div></div>
+      <div class="tile"><div class="label">Against other traders</div><div class="value small" id="k-post">-</div><div class="note">it backs off rather than start a price war</div></div>
+    </section>
+
+    <section class="card full" id="c-price">
+      <h2>Price, and the prices our bot offers</h2>
+      <div class="desc">The grey line is the real market price. Blue is the price our bot will buy at, orange the price it will sell at, and the dots are its trades. Point at the chart to read any moment.</div>
+      <div class="legend">
+        <span><i class="key-line" style="border-color:var(--muted)"></i>Market price</span>
+        <span><i class="key-line" style="border-color:var(--s1)"></i>We buy at</span>
+        <span><i class="key-line" style="border-color:var(--s2)"></i>We sell at</span>
+        <span><i class="key-dot" style="background:var(--s1)"></i>We bought</span>
+        <span><i class="key-dot" style="background:var(--s2)"></i>We sold</span>
+      </div>
+      <svg id="s-price" height="300" tabindex="0" aria-label="Price chart"></svg>
+      <div class="tip"></div>
+    </section>
+
+    <section class="card" id="c-pos">
+      <h2>How much it holds</h2>
+      <div class="desc" id="d-pos">Above zero it owns some, below zero it has sold more than it owns. It may not cross the dashed lines.</div>
+      <div class="legend"><span><i class="key-line" style="border-color:var(--s1)"></i>Holding</span>
+        <span><i class="key-dash" style="border-color:var(--muted)"></i>Limit</span></div>
+      <svg id="s-pos" height="200" tabindex="0" aria-label="Position chart"></svg>
+      <div class="tip"></div>
+    </section>
+    <section class="card" id="c-pnl">
+      <h2>Profit over time</h2>
+      <div class="desc" id="d-pnl">Valued at the current market price. If the line falls to the dashed line, the safety stop kicks in.</div>
+      <div class="legend"><span><i class="key-line" style="border-color:var(--s1)"></i>Profit</span>
+        <span><i class="key-dash" style="border-color:var(--muted)"></i>Safety stop level</span></div>
+      <svg id="s-pnl" height="200" tabindex="0" aria-label="Profit and loss chart"></svg>
+      <div class="tip"></div>
+    </section>
+
+    <section class="card full">
+      <h2>Recent trades</h2>
+      <div class="desc">Newest first. "Waiting offer" means someone took a price our bot had posted; "instant" means our bot traded straight away.</div>
+      <table>
+        <thead><tr><th style="width:18%">Time</th><th style="width:14%">Side</th><th class="num">Price</th><th class="num">Amount</th><th>How</th></tr></thead>
+        <tbody id="fills"><tr><td colspan="5" class="empty">No fills yet</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+
+  <footer>
+    How we count a trade: our offer only counts as filled when a real trade happens at that price or better,
+    or the real prices move past it. That assumes everyone else at the same price was in line before us, so the
+    results here are on the careful side. Our orders do not move the real market, so real results would differ a little.
+  </footer>
+</div></div>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const S = { points: [], fills: [], meta: null, status: {}, win: 600, hoverT: null, ok: true };
+const css = (v) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+
+// ---------- formatting ----------
+const fmtNum = (v, d) => v == null ? "-" : v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = (v, d = 2) => v == null ? "-" : (v < 0 ? "−$" : "$") + fmtNum(Math.abs(v), d);
+const signedMoney = (v) => v == null ? "-" : (v > 0 ? "+" : "") + money(v);
+const qty = (v) => v == null ? "-" : (v > 0 ? "+" : v < 0 ? "−" : "") + fmtNum(Math.abs(v), 4);
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
+// ---------- tiny DOM helpers (text via textContent only) ----------
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function niceTicks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return { ticks: out, step };
+}
+function decimalsFor(step) { return Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9))); }
+
+// ---------- generic line chart ----------
+// cfg: { svg, series:[{key,label,color,step,dash,width}], dots:[{t,v,color}], refs:[{v,label}],
+//        fmt(v), zero }
+const charts = {};
+function drawChart(id, pts, cfg) {
+  const svg = document.getElementById(id), card = svg.parentElement;
+  charts[id] = { pts, cfg };
+  const W = Math.max(320, svg.clientWidth || card.clientWidth - 32), H = +svg.getAttribute("height");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  if (pts.length < 2) { el("text", { x: W / 2, y: H / 2, "text-anchor": "middle" }, svg, "Waiting for market data"); return; }
+  const m = { l: 70, r: 96, t: 10, b: 24 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + 1);
+  const vals = [];
+  for (const p of pts) for (const s of cfg.series) { const v = p[s.key]; if (v != null) vals.push(v); }
+  for (const d of cfg.dots || []) vals.push(d.v);
+  for (const r of cfg.refs || []) vals.push(r.v);
+  if (cfg.zero) vals.push(0);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const X = (t) => m.l + (t - t0) / (t1 - t0) * pw, Y = (v) => m.t + (hi - v) / (hi - lo) * ph;
+  charts[id].geom = { m, pw, ph, t0, t1, X, Y, W, H };
+
+  // grid + y axis
+  const { ticks, step } = niceTicks(lo, hi, 4), dec = decimalsFor(step);
+  for (const v of ticks) {
+    el("line", { x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), stroke: css("--grid"), "stroke-width": 1 }, svg);
+    el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end" }, svg, cfg.fmt(v, dec));
+  }
+  if (cfg.zero && lo < 0 && hi > 0) el("line", { x1: m.l, x2: m.l + pw, y1: Y(0), y2: Y(0), stroke: css("--axis"), "stroke-width": 1 }, svg);
+  el("line", { x1: m.l, x2: m.l + pw, y1: m.t + ph, y2: m.t + ph, stroke: css("--axis"), "stroke-width": 1 }, svg);
+  // x axis: ~5 time labels
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (t1 - t0) * i / 4;
+    const lab = S.replay ? "step " + nearest(pts, t).step : clock(t);
+    el("text", { x: X(t), y: H - 6, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, svg, lab);
+  }
+  // reference lines
+  const labels = [];
+  for (const r of cfg.refs || []) {
+    el("line", { x1: m.l, x2: m.l + pw, y1: Y(r.v), y2: Y(r.v), stroke: css("--text-secondary"), "stroke-width": 1.5, "stroke-dasharray": "5 4" }, svg);
+    labels.push({ y: Y(r.v), text: r.label });
+  }
+  // series
+  for (const s of cfg.series) {
+    let d = "", prev = null;
+    for (const p of pts) {
+      const v = p[s.key];
+      if (v == null) { prev = null; continue; }
+      const x = X(p.t), y = Y(v);
+      if (prev == null) d += `M${x.toFixed(1)},${y.toFixed(1)}`;
+      else if (s.step) d += `H${x.toFixed(1)}V${y.toFixed(1)}`;
+      else d += `L${x.toFixed(1)},${y.toFixed(1)}`;
+      prev = v;
+    }
+    if (d) el("path", { d, fill: "none", stroke: css(s.color), "stroke-width": s.width || 2, "stroke-dasharray": s.dash || "", "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+    const last = [...pts].reverse().find((p) => p[s.key] != null);
+    if (last && s.label) labels.push({ y: Y(last[s.key]), text: `${s.label} ${cfg.fmt(last[s.key], dec)}`, color: css(s.color) });
+  }
+  // fill dots: 8px with a 2px surface ring
+  for (const d of cfg.dots || []) {
+    if (d.t < t0) continue;
+    el("circle", { cx: X(d.t), cy: Y(d.v), r: 4, fill: css(d.color), stroke: css("--surface-1"), "stroke-width": 2 }, svg);
+  }
+  // direct labels on the right, de-collided
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
+  for (const l of labels) {
+    if (l.color) el("line", { x1: m.l + pw + 6, x2: m.l + pw + 14, y1: l.y, y2: l.y, stroke: l.color, "stroke-width": 2 }, svg);
+    el("text", { x: m.l + pw + (l.color ? 18 : 6), y: l.y + 4, class: "lbl" }, svg, l.text);
+  }
+  // crosshair layer + hit area
+  charts[id].cross = el("g", {}, svg);
+  const hit = el("rect", { x: m.l, y: m.t, width: pw, height: ph, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", (ev) => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * W / r.width;
+    setHover(t0 + (x - m.l) / pw * (t1 - t0), id, ev);
+  });
+  hit.addEventListener("pointerleave", () => setHover(null));
+  drawCross(id);
+}
+function nearest(pts, t) {
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid].t < t) lo = mid; else hi = mid; }
+  return Math.abs(pts[lo].t - t) <= Math.abs(pts[hi].t - t) ? pts[lo] : pts[hi];
+}
+function setHover(t, srcId, ev) {
+  S.hoverT = t;
+  for (const id in charts) drawCross(id, id === srcId ? ev : null);
+}
+function drawCross(id, ev) {
+  const c = charts[id], tip = document.getElementById(id).parentElement.querySelector(".tip");
+  if (!c || !c.cross) return;
+  c.cross.replaceChildren();
+  if (S.hoverT == null || !c.geom) { tip.style.display = "none"; return; }
+  const g = c.geom, p = nearest(c.pts, S.hoverT), x = g.X(p.t);
+  el("line", { x1: x, x2: x, y1: g.m.t, y2: g.m.t + g.ph, stroke: css("--text-secondary"), "stroke-width": 1 }, c.cross);
+  for (const s of c.cfg.series) if (p[s.key] != null)
+    el("circle", { cx: x, cy: g.Y(p[s.key]), r: 4, fill: css(s.color), stroke: css("--surface-1"), "stroke-width": 2 }, c.cross);
+  if (!ev) { tip.style.display = "none"; return; }
+  tip.replaceChildren();
+  const head = document.createElement("div"); head.className = "time"; head.textContent = S.replay ? `step ${p.step}` : `${clock(p.t)}, step ${p.step}`; tip.appendChild(head);
+  for (const s of c.cfg.series.concat(c.cfg.extraTip || [])) {
+    const row = document.createElement("div"); row.className = "row";
+    const name = document.createElement("span");
+    if (s.color) { const k = document.createElement("i"); k.className = s.dash ? "key-dash" : "key-line"; k.style.borderColor = css(s.color); name.appendChild(k); }
+    name.appendChild(document.createTextNode(s.tipLabel || s.label));
+    const val = document.createElement("b"); val.textContent = p[s.key] == null ? "none" : c.cfg.fmt(p[s.key], c.cfg.tipDec);
+    row.append(name, val); tip.appendChild(row);
+  }
+  const card = tip.parentElement.getBoundingClientRect();
+  let left = ev.clientX - card.left + 14; if (left + 190 > card.width) left = ev.clientX - card.left - 200;
+  tip.style.left = left + "px"; tip.style.top = (ev.clientY - card.top + 12) + "px"; tip.style.display = "block";
+}
+// keyboard: arrows move the crosshair on a focused chart
+for (const id of ["s-price", "s-pos", "s-pnl"]) {
+  const svg = document.getElementById(id);
+  svg.addEventListener("keydown", (e) => {
+    const c = charts[id]; if (!c || !c.pts.length) return;
+    let i = S.hoverT == null ? c.pts.length - 1 : c.pts.indexOf(nearest(c.pts, S.hoverT));
+    if (e.key === "ArrowLeft") i = Math.max(0, i - 1); else if (e.key === "ArrowRight") i = Math.min(c.pts.length - 1, i + 1);
+    else if (e.key === "Escape") return setHover(null); else return;
+    e.preventDefault();
+    const g = c.geom, r = svg.getBoundingClientRect();
+    setHover(c.pts[i].t, id, { clientX: r.left + g.X(c.pts[i].t) * r.width / g.W, clientY: r.top + 30 });
+  });
+  svg.addEventListener("blur", () => setHover(null));
+}
+
+// ---------- render ----------
+function render() {
+  const all = S.points, meta = S.meta || {}, st = S.status || {};
+  const tEnd = all.length ? all[all.length - 1].t : 0;
+  const pts = S.win ? all.filter((p) => p.t >= tEnd - S.win) : all;
+  const t0 = pts.length ? pts[0].t : 0;
+  const base = meta.base || "units", maxPos = meta.max_position, maxLoss = meta.max_loss;
+
+  // kill-switch line = running peak PnL − max loss (over the whole session)
+  let peak = 0, dd = 0;
+  for (const p of all) { peak = Math.max(peak, p.pnl); p.kill = peak - maxLoss; dd = Math.max(dd, peak - p.pnl); }
+
+  const priceFmt = (v, d) => fmtNum(v, Math.max(2, d || 0));
+  drawChart("s-price", pts, {
+    series: [
+      { key: "mid", label: "", tipLabel: "Market price", color: "--text-secondary", width: 1.5 },
+      { key: "mb", label: "buy", tipLabel: "We buy at", color: "--series-1", step: true },
+      { key: "ma", label: "sell", tipLabel: "We sell at", color: "--series-2", step: true },
+    ],
+    dots: S.fills.filter((f) => f.t >= t0).map((f) => ({ t: f.t, v: f.px, color: f.side === "BUY" ? "--series-1" : "--series-2" })),
+    fmt: priceFmt, tipDec: 2,
+  });
+  drawChart("s-pos", pts, {
+    series: [{ key: "pos", label: "", tipLabel: "Holding", color: "--series-1", step: true }],
+    refs: maxPos ? [{ v: maxPos, label: "limit" }, { v: -maxPos, label: "limit" }] : [],
+    fmt: (v, d) => fmtNum(v, Math.max(3, d)), tipDec: 4, zero: true,
+  });
+  drawChart("s-pnl", pts, {
+    series: [{ key: "pnl", label: "", tipLabel: "Profit", color: "--series-1" },
+             { key: "kill", label: "stop", tipLabel: "Safety stop level", color: "--text-secondary", dash: "5 4", width: 1.5 }],
+    fmt: (v, d) => money(v, Math.max(2, d)), tipDec: 2, zero: true,
+  });
+
+  // tiles
+  const last = all[all.length - 1] || {};
+  const set = (id, txt) => { document.getElementById(id).textContent = txt; };
+  set("k-pnl", signedMoney(last.pnl));
+  set("k-pnl-n", `worst dip ${money(dd)}; it stops if it loses ${money(maxLoss, 0)}`);
+  set("k-pos", last.pos == null ? "-" : `${qty(last.pos)} ${base}`);
+  set("k-pos-n", maxPos ? `allowed up to ${fmtNum(maxPos, 3)} ${base} either way, ${Math.round(100 * Math.abs(last.pos || 0) / maxPos)}% used` : "-");
+  set("k-fills", st.fills == null ? "-" : fmtNum(st.fills, 0));
+  set("k-fills-n", st.fills == null ? "-" : `bought ${fmtNum(st.bought, 3)}, sold ${fmtNum(st.sold, 3)} ${base}`);
+  // risk state: icon + label + status colour (never colour alone)
+  const risk = document.getElementById("k-risk");
+  const [rc, ri, rt, rn] = st.reduce_only ? ["--critical", "■", "Safety stop", "loss limit reached: it only makes trades that cut its risk"]
+    : st.shock ? ["--warning", "▲", "Careful", "the price jumped, so it moved its prices further away"]
+    : ["--good", "✓", "Normal", "all safety checks passing"];
+  risk.replaceChildren(); const sp = document.createElement("span"); sp.className = "status";
+  const ic = document.createElement("span"); ic.style.color = css(rc); ic.textContent = ri;
+  sp.append(ic, document.createTextNode(" " + rt)); risk.appendChild(sp);
+  set("k-risk-n", rn);
+  const mode = (m, pulled) => pulled ? "not offering" : ({ compete: "competing", backoff: "backing off", stay: "steady" }[m] || m || "-");
+  const post = document.getElementById("k-post"); post.replaceChildren();
+  for (const [side, m] of [["Buying", mode(st.mode_b, st.bid_pulled)], ["Selling", mode(st.mode_a, st.ask_pulled)]]) {
+    const line = document.createElement("div"); line.textContent = `${side}: ${m}`; post.appendChild(line);
+  }
+
+  // header + connection badge
+  if (meta.exchange) set("sub", `${meta.exchange[0].toUpperCase() + meta.exchange.slice(1)} ${meta.symbol}, real public market data. Paper fills only, no real orders. Started ${clock(meta.started)}.`);
+  document.getElementById("d-pos").textContent = `In ${base}. Above zero it owns some, below zero it has sold more than it owns. It may not cross the dashed lines (${fmtNum(maxPos, 3)} either way).`;
+  const conn = document.getElementById("conn");
+  const [cc, ct] = !S.ok ? ["--serious", "Lost connection, showing the last data"] : meta.finished ? ["--text-secondary", `Session finished after ${all.length} steps`]
+    : ["--good", `Live, step ${last.step ?? 0}${st.feed_errors ? `, ${st.feed_errors} feed retries` : ""}`];
+  conn.replaceChildren(); const d = document.createElement("span"); d.className = "dot"; d.style.background = css(cc);
+  const tx = document.createElement("span"); tx.textContent = ct; conn.append(d, tx);
+  for (const c of document.querySelectorAll(".card")) c.style.opacity = S.ok ? 1 : 0.6;
+
+  // fills table (newest first)
+  const tb = document.getElementById("fills"), recent = S.fills.slice(-15).reverse();
+  if (recent.length) {
+    tb.replaceChildren();
+    for (const f of recent) {
+      const tr = document.createElement("tr");
+      const cells = [S.replay ? `step ${f.step}` : clock(f.t), null, fmtNum(f.px, 2), fmtNum(f.qty, 4), f.liq === "maker" ? "waiting offer" : "instant"];
+      cells.forEach((v, i) => {
+        const td = document.createElement("td");
+        if (i === 2 || i === 3) td.className = "num";
+        if (i === 1) {
+          const k = document.createElement("i"); k.className = "key-dot"; k.style.background = css(f.side === "BUY" ? "--series-1" : "--series-2");
+          td.append(k, document.createTextNode(f.side === "BUY" ? " Buy" : " Sell"));
+        } else td.textContent = v;
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    }
+  }
+}
+
+// ---------- polling ----------
+async function poll() {
+  try {
+    const r = await fetch(`/state?p=${S.points.length}&f=${S.fills.length}`, { cache: "no-store" });
+    const j = await r.json();
+    if (j.n_points < S.points.length) { S.points = []; S.fills = []; }   // server restarted
+    S.points.push(...j.points); S.fills.push(...j.fills);
+    S.meta = j.meta; S.status = j.status; S.ok = true; S.replay = j.meta.exchange === "replay";
+  } catch (e) { S.ok = false; }
+  render();
+  if (!(S.meta && S.meta.finished && S.ok)) setTimeout(poll, 1000);
+}
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => {
+  for (const o of document.querySelectorAll(".seg button")) o.setAttribute("aria-pressed", o === b ? "true" : "false");
+  S.win = +b.dataset.w; render();
+});
+window.addEventListener("resize", () => render());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
+poll();
+</script>
+</body>
+</html>
